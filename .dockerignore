@@ -1,0 +1,5 @@
+# Only send what's needed for the build
+*
+!Cargo.toml
+!Cargo.lock
+!crates/

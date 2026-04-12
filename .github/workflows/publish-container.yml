@@ -1,0 +1,111 @@
+# Publish the container image to ghcr.io after a successful build.
+#
+# This workflow has packages:write but never runs untrusted code — it
+# only checks out the same commit that the build workflow already
+# tested, builds the release image, and pushes it.
+name: Publish Container
+
+on:
+  workflow_run:
+    workflows: ["Build Container"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # Multi-arch build and push
+  push:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Lowercase image name
+        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Setup host (newer podman with heredoc support, just)
+        uses: bootc-dev/actions/bootc-ubuntu-setup@main
+
+      - name: Log in to Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | podman login -u ${{ github.actor }} --password-stdin ${{ env.REGISTRY }}
+
+      - name: Build container
+        run: just container-build
+
+      - name: Tag for registry
+        run: podman tag localhost/llmproxy:latest ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+
+      - name: Push by digest
+        id: push
+        run: |
+          digest=$(podman push --digestfile /tmp/digest ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest && cat /tmp/digest)
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Create multi-arch manifest
+  manifest:
+    runs-on: ubuntu-24.04
+    needs: push
+
+    steps:
+      - name: Lowercase image name
+        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix={{branch}}-,format=short,enable=${{ github.ref_type != 'tag' }}
+            type=ref,event=tag
+
+      - name: Log in to Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | podman login -u ${{ github.actor }} --password-stdin ${{ env.REGISTRY }}
+
+      - name: Create and push manifest
+        run: |
+          tags=$(echo '${{ steps.meta.outputs.tags }}' | tr '\n' ' ')
+          digests=$(cd /tmp/digests && printf '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@sha256:%s ' *)
+          for tag in $tags; do
+            podman manifest create "$tag" $digests
+            podman manifest push "$tag" "$tag"
+          done
+
+      - name: Inspect image
+        run: podman manifest inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}

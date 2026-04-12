@@ -1,0 +1,29 @@
+# Build and test the container image.
+#
+# This workflow executes untrusted code (builds from source, runs tests)
+# so it intentionally has NO write permissions. Publishing is handled
+# by the separate publish-container.yml workflow.
+name: Build Container
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup host (newer podman with heredoc support, just)
+        uses: bootc-dev/actions/bootc-ubuntu-setup@main
+
+      - name: Smoke-test container image
+        run: just container-test
+
+      - name: Integration tests in container
+        run: just container-test-integration

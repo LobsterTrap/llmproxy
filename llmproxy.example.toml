@@ -1,0 +1,32 @@
+# Example llmproxy configuration.
+# Copy to llmproxy.toml and adjust for your environment.
+
+[server]
+listen = "0.0.0.0:8080"
+
+# GCP Vertex AI -- handles Gemini and Claude models.
+# Authenticates via Application Default Credentials (ADC):
+#   1. GOOGLE_APPLICATION_CREDENTIALS env var
+#   2. gcloud auth application-default login
+#   3. GCE metadata server
+[[backends]]
+name = "vertex"
+kind = "gcp-vertex"
+project = "my-gcp-project"
+location = "us-central1"
+# service_account_key = "/path/to/key.json"  # optional override
+models = ["gemini-*", "claude-*"]
+
+# Direct OpenAI API.
+[[backends]]
+name = "openai"
+kind = "openai"
+api_key_env = "OPENAI_API_KEY"
+models = ["gpt-*", "o1-*", "o3-*", "o4-*"]
+
+# OpenResponses-compatible catch-all.
+[[backends]]
+name = "responses"
+kind = "openresponses"
+base_url = "https://my-responses-server.example.com"
+models = ["*"]

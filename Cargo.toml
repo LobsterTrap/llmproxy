@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/llmproxy-core", "crates/proxy"]
+resolver = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
